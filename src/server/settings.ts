@@ -56,13 +56,18 @@ export type InstagramState = z.infer<typeof instagramSchema>;
 
 // The company profile PDF's own photos and texts. null = take the website's (About page, Clients list)
 // or, for photos, choose one from the projects in the profile. Editing these never changes the website.
-const mediaId = z.string().regex(/^[A-Za-z0-9_-]{12}$/).nullable().default(null);
+const ID = /^[A-Za-z0-9_-]{12}$/;
+const mediaId = z.string().regex(ID).nullable().default(null);
 export const profilePdfSchema = z.object({
   coverMediaId: mediaId,
   aboutMediaId: mediaId,
   about: z.array(z.string().trim().min(1).max(700)).min(1).max(4).nullable().default(null),
   services: z.array(z.object({ name: z.string().trim().min(1).max(40), text: z.string().trim().min(1).max(240) })).min(1).max(6).nullable().default(null),
   clients: z.array(z.string().trim().min(1).max(60)).min(1).max(120).nullable().default(null),
+  // Project id → the photos its pages print, in order, three to a page (as many pages as they fill).
+  // A project without an entry prints the three build.tsx chooses.
+  projectPhotos: z.record(z.string().regex(ID), z.array(z.string().regex(ID)).min(1).max(60))
+    .refine((r) => Object.keys(r).length <= 300).default({}),
 });
 export type ProfilePdf = z.infer<typeof profilePdfSchema>;
 
