@@ -54,6 +54,13 @@ function choosePhotos<T extends { id: string; width: number; height: number }>(a
   return [main, ...others.slice(0, 2)];
 }
 
+/** A project's photographs for its pages: the ones chosen in the builder, in that order, while the website still
+ * shows them in this project; else the three choosePhotos takes. */
+function projectPhotos<T extends { id: string; width: number; height: number }>(all: T[], coverId: string | null, chosen: string[] = []) {
+  const kept = chosen.flatMap((id) => all.find((p) => p.id === id) ?? []);
+  return kept.length ? kept : choosePhotos(all, coverId);
+}
+
 /** A preview (the finance app shows it beside the builder and rebuilds it on every change) embeds the photos at
  * this share of their print width: a fraction of the bytes, the same pages. */
 const PREVIEW_SCALE = 0.4;
@@ -73,14 +80,16 @@ export async function buildModel(cfg: ProfileConfig, opts: { preview?: boolean }
     }
   }
 
+  const saved = getProfilePdf();
   // Every project's photographs at once: on a cold cache each is a sharp resize, and sharp runs them side by side.
   const groups = (await Promise.all(cfg.groups.map(async (g) => {
     const list = await Promise.all(g.projectIds.flatMap((id) => {
       const p = byId.get(id);
       if (!p) return [];
       return [(async (): Promise<PdfProject> => {
-        const chosen = choosePhotos(photosOf.get(id) ?? [], p.coverId);
-        const photos = (await Promise.all(chosen.map((m, i) => photo(m, i === 0 ? 1600 : 1000)))).filter((x): x is PdfPhoto => !!x);
+        const chosen = projectPhotos(photosOf.get(id) ?? [], p.coverId, saved.projectPhotos[id]);
+        // The first of every three leads its page, large.
+        const photos = (await Promise.all(chosen.map((m, i) => photo(m, i % 3 ? 1000 : 1600)))).filter((x): x is PdfPhoto => !!x);
         const names = (role: 'design' | 'photo') => credits.filter((c) => c.projectId === id && c.role === role).map((c) => c.name.replace(/^@/, ''));
         return {
           name: p.name, category: LABEL[p.category], typeLabel: p.typeLabel, location: p.location, year: p.year, service: p.service,
@@ -91,10 +100,9 @@ export async function buildModel(cfg: ProfileConfig, opts: { preview?: boolean }
     return { label: LABEL[g.category], projects: list };
   }))).filter((g) => g.projects.length);
 
-  const saved = getProfilePdf();
   const pick = (id: string | null) => (id ? db.select().from(media).where(eq(media.id, id)).get() : undefined);
   const coverMedia = pick(cfg.coverMediaId ?? saved.coverMediaId)
-    ?? (() => { const first = byId.get(cfg.groups.find((g) => g.projectIds.length)?.projectIds[0] ?? ''); const ph = first ? choosePhotos(photosOf.get(first.id) ?? [], first.coverId) : []; return ph[0]; })();
+    ?? (() => { const first = byId.get(cfg.groups.find((g) => g.projectIds.length)?.projectIds[0] ?? ''); const ph = first ? projectPhotos(photosOf.get(first.id) ?? [], first.coverId, saved.projectPhotos[first.id]) : []; return ph[0]; })();
   const aboutSource = rows.find((r) => r.id !== (cfg.groups[0]?.projectIds[0] ?? '') && (photosOf.get(r.id) ?? []).some((m) => m.height > m.width));
   const aboutPhoto = pick(saved.aboutMediaId) ?? (aboutSource ? (photosOf.get(aboutSource.id) ?? []).find((m) => m.height > m.width) : undefined);
   const contact = getContact();

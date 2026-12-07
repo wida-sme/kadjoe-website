@@ -102,9 +102,12 @@ function Cell({ label, value, width, big, last }: { label: string; value: string
   );
 }
 
-function ProjectPage({ p, n, legal }: { p: PdfProject; n: number; legal: string }) {
+/** A project's photographs, three to a page; a project without any still gets its page. */
+const sheets = (p: PdfProject) => (p.photos.length ? Array.from({ length: Math.ceil(p.photos.length / 3) }, (_, i) => p.photos.slice(i * 3, i * 3 + 3)) : [[]]);
+
+/** One page of a project: up to three of its photographs, and its name and credits below them. */
+function ProjectPage({ p, photos, n, legal }: { p: PdfProject; photos: PdfPhoto[]; n: number; legal: string }) {
   const top = M, areaH = 440, areaW = W - 2 * M, gap = 5;
-  const photos = p.photos.slice(0, 3);
   let frames: React.ReactNode;
   if (photos.length >= 3) {
     const mainW = Math.round(areaW * 0.6);
@@ -155,7 +158,7 @@ function Divider({ label, count, n, legal }: { label: string; count: number; n: 
 }
 
 export function ProfileDocument({ m }: { m: PdfModel }) {
-  // Page numbers are known in advance: every section is a fixed number of pages.
+  // Page numbers are known in advance: every section's page count follows from the model.
   let n = 1;
   const contents: { no: string; title: string; page: number }[] = [];
   let sectionNo = 0;
@@ -164,12 +167,18 @@ export function ProfileDocument({ m }: { m: PdfModel }) {
   if (m.about) contents.push({ no: pad(++sectionNo), title: 'About Us', page: aboutPage });
   const servicesPage = m.services ? ++n : 0;
   if (m.services) contents.push({ no: pad(++sectionNo), title: 'Services', page: servicesPage });
-  const groupPages = m.groups.map((g) => {
+  // Loops, not map: the React Compiler lint refuses `n +=` inside a callback. Each project's first page; its next pages follow on.
+  const groupPages: { divider: number; pages: number[]; no: string }[] = [];
+  for (const g of m.groups) {
     const divider = ++n;
-    const pages = g.projects.map(() => ++n);
+    const pages: number[] = [];
+    for (const p of g.projects) {
+      pages.push(n + 1);
+      n += sheets(p).length;
+    }
     contents.push({ no: pad(++sectionNo), title: `Projects: ${g.label}`, page: divider });
-    return { divider, pages, no: pad(sectionNo) };
-  });
+    groupPages.push({ divider, pages, no: pad(sectionNo) });
+  }
   const clientsPage = m.clients?.length ? ++n : 0;
   if (clientsPage) contents.push({ no: pad(++sectionNo), title: 'Clients', page: clientsPage });
   const contactPage = m.contact ? ++n : 0;
@@ -242,7 +251,7 @@ export function ProfileDocument({ m }: { m: PdfModel }) {
 
       {m.groups.map((g, gi) => [
         <Divider key={`d${gi}`} label={g.label} count={g.projects.length} n={groupPages[gi].divider} legal={m.legalName} />,
-        ...g.projects.map((p, pi) => <ProjectPage key={`p${gi}-${pi}`} p={p} n={groupPages[gi].pages[pi]} legal={m.legalName} />),
+        ...g.projects.flatMap((p, pi) => sheets(p).map((photos, k) => <ProjectPage key={`p${gi}-${pi}-${k}`} p={p} photos={photos} n={groupPages[gi].pages[pi] + k} legal={m.legalName} />)),
       ])}
 
       {clientsPage ? (

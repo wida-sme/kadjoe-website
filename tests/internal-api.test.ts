@@ -110,9 +110,39 @@ describe('internal api', () => {
     expect(path.basename(preview.groups[0].projects[0].photos[0].file)).toBe('p640f.jpg');
   });
 
+  it("a project's chosen photos print in their order, three to a page, on as many pages as they fill", async () => {
+    const created = await (await post('project.save', { id: null, input: project('Rumah Halaman') })).json();
+    const form = new FormData();
+    form.set('projectId', created.id);
+    for (let i = 0; i < 5; i++) {
+      // Noise, so the near-duplicate check keeps all five.
+      const jpeg = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#888', noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).jpeg().toBuffer();
+      form.append('files', new File([new Uint8Array(jpeg)], `${i}.jpg`, { type: 'image/jpeg' }));
+    }
+    expect(await (await post('photos.upload', form)).json()).toMatchObject({ added: 5 });
+    const ids: string[] = (await (await get('project.get', `?id=${created.id}`)).json()).photos.map((p: { id: string }) => p.id);
+    const chosen = [ids[4], ids[0], ids[2], ids[3]];
+
+    expect((await post('profile.content', { input: { projectPhotos: { [created.id]: ['bad'] } } })).status).toBe(400);
+    // An id the project no longer has is left out.
+    expect((await post('profile.content', { input: { projectPhotos: { [created.id]: [...chosen, 'gone_gone_00'] } } })).status).toBe(200);
+    const { buildModel, renderProfile } = await import('@/server/profile/build');
+    const cfg = { title: 'P', groups: [{ category: 'residential' as const, projectIds: [created.id] }], sections: { about: false, services: false, clients: false, contact: false }, coverMediaId: null };
+    const photos = (await buildModel(cfg)).groups[0].projects[0].photos;
+    expect(photos.map((p) => path.basename(path.dirname(p.file)))).toEqual(chosen);
+    expect(photos.map((p) => path.basename(p.file))).toEqual(['p1600.jpg', 'p1000.jpg', 'p1000.jpg', 'p1600.jpg']);
+    // Cover, contents, divider and the project's two pages.
+    const pages = (b: Buffer) => b.toString('latin1').match(/\/Type \/Page\b/g)?.length;
+    expect(pages(await renderProfile(cfg))).toBe(5);
+
+    await post('profile.content', { input: {} }); // back to three chosen by the site, on one page
+    expect((await buildModel(cfg)).groups[0].projects[0].photos).toHaveLength(3);
+    expect(pages(await renderProfile(cfg))).toBe(4);
+  });
+
   it("profile.content keeps the PDF's own texts apart from the website; the PDF prints them", async () => {
     expect((await post('profile.content', { input: { about: [''] } })).status).toBe(400);
-    const input = { coverMediaId: null, aboutMediaId: null, about: ['Our own words.'], services: [{ name: 'Build', text: 'We build.' }], clients: ['Klien A'] };
+    const input = { coverMediaId: null, aboutMediaId: null, about: ['Our own words.'], services: [{ name: 'Build', text: 'We build.' }], clients: ['Klien A'], projectPhotos: {} };
     expect((await post('profile.content', { input })).status).toBe(200);
     const d = await (await get('profile.defaults')).json();
     expect(d.content).toEqual(input);

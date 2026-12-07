@@ -106,7 +106,7 @@ export const READ: Record<string, (params: URLSearchParams) => unknown> = {
     // What the PDF prints: its own saved content, and the website's texts it falls back to.
     content: getProfilePdf(),
     site: { about: site.about, services: site.services.map((x) => ({ name: x.name, text: x.text })), clients: getClients() },
-    // Every photo of a published project, for the cover (landscape) and About Us (portrait) pickers.
+    // Every photo of a published project, for the builder's pickers: cover, About Us and a project's own pages.
     photos: db.select({ mediaId: media.id, projectId: projects.id, projectName: projects.name, location: projects.location, width: media.width, height: media.height })
       .from(media).innerJoin(projects, eq(projects.id, media.projectId))
       .where(and(eq(projects.status, 'published'), eq(media.hidden, false)))
