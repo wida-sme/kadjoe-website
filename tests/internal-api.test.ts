@@ -140,6 +140,41 @@ describe('internal api', () => {
     expect(pages(await renderProfile(cfg))).toBe(4);
   });
 
+  it("a saved cover and About Us photo print only when their project is published and of a chosen category", async () => {
+    const add = async (name: string, category: string) => {
+      const { id } = await (await post('project.save', { id: null, input: { ...project(name), category, status: 'published' } })).json();
+      const form = new FormData();
+      form.set('projectId', id);
+      // Portrait, so it also serves as the automatic About Us photo.
+      const jpeg = await sharp({ create: { width: 60, height: 90, channels: 3, background: '#888', noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).jpeg().toBuffer();
+      form.append('files', new File([new Uint8Array(jpeg)], 'c.jpg', { type: 'image/jpeg' }));
+      await post('photos.upload', form);
+      const photo: string = (await (await get('project.get', `?id=${id}`)).json()).photos[0].id;
+      return { id: id as string, photo };
+    };
+    const house = await add('Rumah Sampul', 'residential');
+    const second = await add('Rumah Kedua', 'residential');
+    const cafe = await add('Kafe Sampul', 'fnb');
+    await post('profile.content', { input: { coverMediaId: cafe.photo, aboutMediaId: cafe.photo } });
+    const { buildModel } = await import('@/server/profile/build');
+    const printed = async (withCafe = false) => {
+      const m = await buildModel({
+        title: 'P', coverMediaId: null, sections: { about: true, services: false, clients: false, contact: false },
+        groups: [{ category: 'residential', projectIds: [house.id, second.id] }, ...(withCafe ? [{ category: 'fnb' as const, projectIds: [cafe.id] }] : [])],
+      });
+      return [m.cover, m.about?.photo].map((p) => path.basename(path.dirname(p!.file)));
+    };
+
+    expect(await printed(true)).toEqual([cafe.photo, cafe.photo]);
+    expect(await printed()).toEqual([house.photo, second.photo]);
+    await post('project.flags', { id: cafe.id, patch: { status: 'draft' } });
+    expect((await printed(true))[0]).toBe(house.photo);
+    await post('project.flags', { id: cafe.id, patch: { status: 'published' } });
+    await post('photos.op', { projectId: cafe.id, op: 'hide', photoIds: [cafe.photo] });
+    expect((await printed(true))[0]).toBe(house.photo);
+    await post('profile.content', { input: {} });
+  });
+
   it("profile.content keeps the PDF's own texts apart from the website; the PDF prints them", async () => {
     expect((await post('profile.content', { input: { about: [''] } })).status).toBe(400);
     const input = { coverMediaId: null, aboutMediaId: null, about: ['Our own words.'], services: [{ name: 'Build', text: 'We build.' }], clients: ['Klien A'], projectPhotos: {} };

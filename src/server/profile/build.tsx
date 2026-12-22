@@ -1,5 +1,5 @@
 import { renderToBuffer } from '@react-pdf/renderer';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { site } from '@/content/site';
 import { db } from '../db/client';
@@ -100,7 +100,9 @@ export async function buildModel(cfg: ProfileConfig, opts: { preview?: boolean }
     return { label: LABEL[g.category], projects: list };
   }))).filter((g) => g.projects.length);
 
-  const pick = (id: string | null) => (id ? db.select().from(media).where(eq(media.id, id)).get() : undefined);
+  // A saved photo prints only while the website shows it and its category is in this profile; else the automatic one.
+  const pick = (id: string | null) => (id ? db.select(getTableColumns(media)).from(media).innerJoin(projects, eq(projects.id, media.projectId))
+    .where(and(eq(media.id, id), eq(media.hidden, false), eq(projects.status, 'published'), inArray(projects.category, cfg.groups.map((g) => g.category)))).get() : undefined);
   const coverMedia = pick(cfg.coverMediaId ?? saved.coverMediaId)
     ?? (() => { const first = byId.get(cfg.groups.find((g) => g.projectIds.length)?.projectIds[0] ?? ''); const ph = first ? projectPhotos(photosOf.get(first.id) ?? [], first.coverId, saved.projectPhotos[first.id]) : []; return ph[0]; })();
   const aboutSource = rows.find((r) => r.id !== (cfg.groups[0]?.projectIds[0] ?? '') && (photosOf.get(r.id) ?? []).some((m) => m.height > m.width));
